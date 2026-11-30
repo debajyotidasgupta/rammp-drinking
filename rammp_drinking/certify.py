@@ -44,21 +44,26 @@ class DrinkSpec:
     table_z: float = 0.229                                      # 29.5 in table above flatbot floor (-0.5207 m)
     table_x: tuple[float, float] = (0.50, 1.00)
     table_y: tuple[float, float] = (-0.60, 0.40)
-    # Cup standing on table; handle facing +y (sideways, away from user) on 30-deg tilted mount
-    cup_xy: tuple[float, float] = (0.56, -0.15)
-    handle_face_dir: tuple[float, float] = (0.0, 1.0)           # outward normal of handle face (horizontal)
-    mug_radius_m: float = 0.044
-    mug_height_m: float = 0.10
-    mug_padding_m: float = 0.01
-    handle_above_bottom_m: float = 0.05
-    handle_to_axis_m: float = 0.06
-    tip_in_tool_m: tuple[float, float, float] = (0.070, 0.100, 0.180)
-    # Grasp offsets in handle frame (matching config/drinking.yaml)
-    pre_m: tuple[float, float, float] = (0.02, 0.0, 0.15)
-    inside_bottom_m: tuple[float, float, float] = (0.02, 0.0, 0.017)
-    inside_top_m: tuple[float, float, float] = (0.05, 0.0, 0.017)
-    lifted_m: tuple[float, float, float] = (0.233, 0.0, 0.017)
-    rise_m: float = 0.10
+    # Real Cup_Assembly_(1).stp standing on table; yaw = -20 deg so handle window faces flatbot's base (-X)
+    # and straw points opposite the handle (-Y at pickup -> straight -X into user's mouth after -90 deg carry turn).
+    cup_xy: tuple[float, float] = (0.62, -0.05)
+    handle_face_dir: tuple[float, float] = (-0.9397, 0.3420)    # outward normal of handle hole (toward arm, yaw = -20 deg)
+    mug_radius_m: float = 0.0445
+    mug_height_m: float = 0.226
+    mug_padding_m: float = 0.010
+    handle_above_bottom_m: float = 0.150                        # centre of Universal Cup Holder v3 window (Z=95..205 mm)
+    handle_to_axis_m: tuple[float, float, float] | float = (0.0, -0.0853, 0.0)   # cup axis beside handle in handle frame
+    # Straw rotated +90 deg so it points parallel to +z_tool (wrist camera optical axis, same as feeding!):
+    # x_tool=-0.0853 (cup on user's left, out of camera's view of face), y_tool=+0.0713, z_tool=+0.175 (forward along camera)
+    tip_in_tool_m: tuple[float, float, float] = (-0.0853, 0.0713, 0.175)
+    # Grasp offsets in handle frame (x up, y left-of-approach, z out toward camera)
+    # Note: wrist camera depth measures the FRONT face of the 37 mm thick handle (X=-16 mm), so z_h = +0.008 puts
+    # the 2F-85 fingertip pad centre (z_tool = +0.031 m) dead-centre inside the handle midplane (X_local ≈ 0 mm).
+    pre_m: tuple[float, float, float] = (0.005, 0.0, 0.145)
+    inside_bottom_m: tuple[float, float, float] = (0.005, 0.0, 0.048)            # outer bumps of Solid_Gripper_Tip dead-centre in hole
+    inside_top_m: tuple[float, float, float] = (0.032, 0.0, 0.048)               # seated 1:1 in upper trapezoidal grooves (Z=190 mm)
+    lifted_m: tuple[float, float, float] = (0.185, 0.0, 0.048)
+    rise_m: float = 0.085
     # Seated user mouth
     mouth: tuple[float, float, float] = (-0.18, -0.28, 0.58)
     delivery_stop_m: float = 0.10
@@ -77,7 +82,11 @@ class DrinkSpec:
         x = np.array([0.0, 0.0, 1.0])
         y = np.cross(z, x)
         R = np.column_stack([x, y, z])
-        p = np.array([self.cup_xy[0], self.cup_xy[1], self.table_z + self.handle_above_bottom_m]) + z * self.handle_to_axis_m
+        cup_mid = np.array([self.cup_xy[0], self.cup_xy[1], self.table_z + self.handle_above_bottom_m])
+        if isinstance(self.handle_to_axis_m, (tuple, list)):
+            p = cup_mid - R @ np.asarray(self.handle_to_axis_m, float)
+        else:
+            p = cup_mid + z * float(self.handle_to_axis_m)
         return p, R
 
     def grasp_poses(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
@@ -103,7 +112,10 @@ class DrinkSpec:
         # Handle in tool frame at grasp
         p_h_t = R_grasp.T @ (hp - T_grasp)
         R_h_t = R_grasp.T @ hR
-        a = p_h_t - R_h_t[:, 2] * self.handle_to_axis_m
+        if isinstance(self.handle_to_axis_m, (tuple, list)):
+            a = p_h_t + R_h_t @ np.asarray(self.handle_to_axis_m, float)
+        else:
+            a = p_h_t - R_h_t[:, 2] * float(self.handle_to_axis_m)
         up = R_h_t[:, 0]
         bottom = a - up * self.handle_above_bottom_m
         r, ht, pad = self.mug_radius_m, self.mug_height_m, self.mug_padding_m
@@ -133,13 +145,24 @@ def _aim_R(target_vec: np.ndarray) -> np.ndarray:
     return np.column_stack([x, np.cross(z, x), z])
 
 
+def _drink_seeds(user_side: str) -> list[np.ndarray]:
+    """Seed bank including high-elbow forward-reach seeds for flatbot (+30 deg mount)."""
+    return [np.asarray(s, float) for s in _seed_bank(user_side)] + [
+        np.array([0, 20, 0, 110, 0, -40, 90], float),
+        np.array([-20, 30, 180, -100, 0, 60, -90], float),
+        np.array([15, 25, 180, -110, 0, 50, -90], float),
+        np.array([45, -75, 150, -130, 0, -10, 50], float),
+        np.array([50, -80, 145, -120, 0, -20, 40], float),
+    ]
+
+
 def certify_drink_gaze(kin: Chain, collider: WorldCollider, spec: DrinkSpec) -> dict:
     hp, hR = spec.handle_frame()
     boxes = _drink_boxes(spec, include_cup=True)
-    seeds = _seed_bank(spec.user_side)
+    seeds = _drink_seeds(spec.user_side)
     best, best_score = None, -1e9
-    for fwd_d in (0.18, 0.22, 0.26, 0.14):
-        for up_d in (0.20, 0.16, 0.24, 0.28):
+    for fwd_d in (0.20, 0.24, 0.28, 0.16):
+        for up_d in (0.16, 0.20, 0.12, 0.24):
             for side_d in (0.0, -0.05, 0.05):
                 T = hp + fwd_d * hR[:, 2] + side_d * hR[:, 1] + np.array([0.0, 0.0, up_d])
                 R = _aim_R(hp - T)
@@ -182,7 +205,7 @@ def certify_grasp_chain(kin: Chain, collider: WorldCollider, spec: DrinkSpec) ->
     boxes_empty = _drink_boxes(spec, include_cup=True)
     boxes_table = _drink_boxes(spec, include_cup=False)
     mug_spheres = spec.mug_spheres()
-    seeds = _seed_bank(spec.user_side)
+    seeds = _drink_seeds(spec.user_side)
     # cuRobo plans to above_pre (checked with full cuRobo world_padding_m = 20 mm and open-gripper spheres)
     q_above, info = solve_best_ik(kin, collider, *P["above_pre"], seeds, boxes_empty, None,
                                   spec.min_margin_deg, spec.min_j6_abs_deg, min_arm_clear=0.001)
@@ -236,16 +259,14 @@ def certify_grasp_chain(kin: Chain, collider: WorldCollider, spec: DrinkSpec) ->
 def certify_drink_hold(kin: Chain, collider: WorldCollider, spec: DrinkSpec) -> dict:
     boxes = _drink_boxes(spec, include_cup=False)
     spheres = spec.mug_spheres()
-    seeds = _seed_bank(spec.user_side)
-    mouth = np.asarray(spec.mouth, float)
+    seeds = _drink_seeds(spec.user_side)
     best, best_score = None, -1e9
-    for T in (np.array([0.42, -0.05, spec.table_z + 0.24]),
-              np.array([0.46, 0.00, spec.table_z + 0.22]),
-              np.array([0.38, 0.02, spec.table_z + 0.28]),
-              np.array([0.45, -0.10, spec.table_z + 0.28])):
-        for fwd in (np.array([-1.0, 0.0, 0.0]), mouth - T, np.array([1.0, 0.0, 0.0])):
-            if np.hypot(fwd[0], fwd[1]) < 0.05:
-                continue
+    for T in (np.array([0.36, -0.14, spec.table_z + 0.30]),
+              np.array([0.40, -0.10, spec.table_z + 0.32]),
+              np.array([0.42, -0.05, spec.table_z + 0.30]),
+              np.array([0.34, -0.18, spec.table_z + 0.30]),
+              np.array([0.46, 0.00, spec.table_z + 0.32])):
+        for fwd in (np.array([0.5, -0.866, 0.0]), np.array([0.0, -1.0, 0.0]), np.array([0.866, -0.5, 0.0])):
             R = _level_R(fwd, cam_up=True)
             q, info = solve_best_ik(kin, collider, T, R, seeds, boxes, spheres,
                                     spec.min_margin_deg, spec.min_j6_abs_deg,
@@ -256,45 +277,66 @@ def certify_drink_hold(kin: Chain, collider: WorldCollider, spec: DrinkSpec) -> 
     return best or dict(ok=False, reason="no collision-free drink_hold pose")
 
 
+def _straw_approach_axis(R: np.ndarray, tip_tool: np.ndarray) -> np.ndarray:
+    """Horizontal world direction the straw points in: -x_tool for side-handle CAD cup, else +z_tool."""
+    if abs(float(tip_tool[0])) > abs(float(tip_tool[2])):
+        v = R[:, 0] * (1.0 if tip_tool[0] >= 0.0 else -1.0)
+    else:
+        v = axis(R)
+    v = np.array([v[0], v[1], 0.0], float)
+    return v / max(1e-9, float(np.linalg.norm(v)))
+
+
 def certify_drink_deliver(kin: Chain, collider: WorldCollider, spec: DrinkSpec) -> dict:
     boxes = _drink_boxes(spec, include_cup=False)
     spheres = spec.mug_spheres()
-    seeds = _seed_bank(spec.user_side)
+    seeds = _drink_seeds(spec.user_side)
     mouth = np.asarray(spec.mouth, float)
     tip_tool = np.asarray(spec.tip_in_tool_m, float)
+    side_straw = abs(float(tip_tool[0])) > abs(float(tip_tool[2]))
     candidates = []
     last_err = "no collision-free drink_deliver pose"
 
-    for dist_m in (0.24, 0.28, 0.20, 0.32):
-        for dy in (0.0, 0.05 * (-spec.y_sign), 0.10 * (-spec.y_sign), 0.05 * spec.y_sign):
-            for dz in (0.0, 0.03, -0.03):
+    for dist_m in (0.24, 0.28, 0.20, 0.32, 0.16):
+        for dy in (0.0, 0.04 * (-spec.y_sign), 0.04 * spec.y_sign, 0.08 * (-spec.y_sign)):
+            for dz in (0.0, 0.02, -0.02, 0.04):
                 look_tip = mouth + np.array([dist_m, dy, dz])
-                fwd = mouth - look_tip
-                fwd[2] = 0.0
-                if np.linalg.norm(fwd) < 0.05:
+                aim = mouth - look_tip
+                aim[2] = 0.0
+                if np.linalg.norm(aim) < 0.05:
                     continue
+                aim /= np.linalg.norm(aim)
+                # For side-handle CAD cup (straw along -x_tool), tool +z points +90 deg from -x_tool = rot_z(+90)*(-aim) = rot_z(-90)*aim
+                if side_straw:
+                    sgn = 1.0 if tip_tool[0] >= 0.0 else -1.0
+                    # x_tool = sgn * aim, y_tool = +Z => z_tool = x_tool x y_tool = [x_tool_y, -x_tool_x, 0]
+                    xt = sgn * aim
+                    fwd = np.array([xt[1], -xt[0], 0.0])
+                else:
+                    fwd = aim
                 R = _level_R(fwd, cam_up=True)
                 T = look_tip - R @ tip_tool
                 q, info = solve_best_ik(kin, collider, T, R, seeds, boxes, spheres,
                                         spec.min_margin_deg, spec.min_j6_abs_deg,
-                                        min_arm_clear=0.002, min_utensil_clear=0.010)
+                                        min_arm_clear=0.002, min_utensil_clear=0.005)
                 if q is not None:
-                    pre_score = info["margin_deg"] + 0.3 * min(info["arm_clear_mm"], 40.0) - 20.0 * abs(dy)
+                    pre_score = info["margin_deg"] + 0.3 * min(info["arm_clear_mm"], 40.0) - 20.0 * abs(dy) - 30.0 * abs(dz)
                     candidates.append((pre_score, dist_m, look_tip, T, R, q, info))
 
     candidates.sort(key=lambda c: c[0], reverse=True)
-    perturb = [(0.0, 0.0, 0.0), (0.04, 0.0, 0.0), (-0.04, 0.0, 0.0),
-               (0.0, 0.04, 0.0), (0.0, -0.04, 0.0), (0.0, 0.0, 0.04), (0.0, 0.0, -0.04)]
-    for _, dist_m, look_tip, T, R, q, info in candidates[:6]:
-        ax = axis(R)
+    perturb = [(0.0, 0.0, 0.0), (0.03, 0.0, 0.0), (-0.03, 0.0, 0.0),
+               (0.0, 0.03, 0.0), (0.0, -0.03, 0.0), (0.0, 0.0, 0.03), (0.0, 0.0, -0.03)]
+    for _, dist_m, look_tip, T, R, q, info in candidates[:8]:
+        ax = _straw_approach_axis(R, tip_tool)
         worst_app = 999.0
         ok_all = True
         for pdx, pdy, pdz in perturb:
             m_pt = mouth + np.array([pdx, pdy, pdz])
             dh = m_pt[:2] - look_tip[:2]
-            yaw = float(np.clip(math.degrees(math.atan2(ax[0] * dh[1] - ax[1] * dh[0], ax[0] * dh[0] + ax[1] * dh[1])), -15.0, 15.0))
+            yaw = float(np.clip(math.degrees(math.atan2(ax[0] * dh[1] - ax[1] * dh[0], ax[0] * dh[0] + ax[1] * dh[1])), -12.0, 12.0))
             Rg = rot("z", yaw) @ R
-            Tg = (m_pt - spec.delivery_stop_m * axis(Rg)) - Rg @ tip_tool
+            ax_g = _straw_approach_axis(Rg, tip_tool)
+            Tg = (m_pt - 0.03 * ax_g) - Rg @ tip_tool
             L = float(np.linalg.norm(Tg - T))
             n = max(10, int(math.ceil(L / 0.010)))
             path, why = homotopy(kin, q, lambda s: (T + (Tg - T) * s, rot("z", yaw * s) @ R), n)

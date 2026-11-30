@@ -51,6 +51,7 @@ Served under `/drinking/`, types from `rammp_orchestrator_interfaces`: `activate
 | `pick_up_drink` | Pick up the drink | the gripper holds no cup | `holding`, `cup_xyz_m` |
 | `give_sip` | Take a sip | the gripper holds the cup | `sip_given`; `declined` when the user did not open their mouth |
 | `put_down_drink` | Put the drink down | the gripper holds the cup | `put_down` |
+| `drink` | Give a drink (full cycle) | the gripper holds no cup | `sip_given`, `put_down`, `cup_xyz_m` (`declined` if mouth never opened; cup still put down) |
 
 Whether the gripper holds the cup is `drink_state.json` in the state folder: written as the gripper takes the cup,
 removed as it lets go, so a restarted node still knows. A sip takes `drinking.sip_s` at the mouth; the wait for an open

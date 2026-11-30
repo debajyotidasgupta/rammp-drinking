@@ -14,19 +14,28 @@ the mouth. It shares feeding's state folder: one site file, one table, one wrist
 needs the gripper empty: the fork comes out first (by hand, or by rammp-feeding's put_down_fork where it hangs on a
 stand) and goes back after (pick_up_fork).
 
-**Release 0.1.5:** `debajyotidasgupta/rammp-drinking:0.1.5` (Docker Hub, arm64), on `rammp-feeding:0.7.1`, for the arm
+**Release 0.1.6:** `debajyotidasgupta/rammp-drinking:0.1.6` (Docker Hub, arm64), on `rammp-feeding:0.7.2`, for the arm
 stack's 2.0 generation (kinova-gen3-ros2 2.0.0, rammp-curobo 2.0.1).
 
 ## How a drink goes
-1. **Pick up:** from `drink_gaze`, SAM3 finds the cup's handle in the wrist camera and its depth gives the handle's
-   frame and the opening inside it. The gripper, fingers closed, goes in front of the opening, into it and up under its
-   top, and opens slowly: the fingers hold the handle from inside (opened all the way, they missed it: it backs out).
-   It lifts the cup and carries it, upright, to `drink_hold`.
-2. **Sip:** it carries the cup to `drink_deliver`, waits for an open mouth, measures the mouth once, and moves the cup's
-   tip straight to `delivery.stop_m` (0.10 m) short of it. It holds the cup there `drinking.sip_s` (10 s), then backs
-   away and returns to `drink_hold` along the way it came.
-3. **Put down:** it carries the cup back over where it stood, sets it down, closes the fingers (letting go), backs out of
-   the handle and goes home, each path the pick's in reverse.
+Run the entire drinking flow one sub-part at a time (verify each step, then run the next):
+
+| Step | Command | What it does |
+| --- | --- | --- |
+| 1 | `rammp-drink detect-drink` | Close tips, move to `drink_gaze`, segment the black handle hole (`SAM3`), save pick plan |
+| 2 | `rammp-drink pickup-drink` | Move above & into handle, open grippers fully (`0.0`) to lock grooves, lift upright & carry level to `drink_hold` |
+| 3 | `rammp-drink face-user` | Rotate cup upright to `drink_deliver` (straw rotated `+90°` parallel to wrist camera, facing user) |
+| 4 | `rammp-drink detect-mouth` | Run MediaPipe open-mouth detection & save 3D mouth depth (`last_mouth.json`) |
+| 5 | `rammp-drink approach-drink` | Move straw straight toward the user (`drinking.delivery.stop_m = 0.10 m` = 10 cm stop) |
+| 6 | `rammp-drink sip-wait` | Hold at mouth for `drinking.sip_s` (`5.0 s`) so the user can drink |
+| 7 | `rammp-drink retract-drink` | Come straight back to `drink_deliver` & retrace to `drink_hold` |
+| 8 | `rammp-drink place-drink` | Rotate upright back over table & lower cup onto table |
+| 9 | `rammp-drink release-drink` | Close grippers (`1.0`), back off out of handle, and go to `home` |
+
+- **Combine steps 8 + 9:** `rammp-drink putdown-drink` (or `rammp-drink put-down`).
+- **One-command full cycle:** `rammp-drink drink`.
+- **Fine-grained stage slicing:** `rammp-drink pick|sip|put-down [--start-at S] [--stop-after S]` (`pick`: `gaze|find|above|pre|in|top|hold|lift|carry`; `sip`: `swing|look|wait|approach|sip|back`; `put-down`: `place|lower|release|out|home`).
+- **Reconfigure between experiments:** `rammp-drink site show` / `rammp-drink site set --drink-sip 5.0 --drink-stop 0.10 --drink-rise 0.085 --cup-prompts "black handle,cup handle"`. See `rammp/docs/flatbot_runbook.md` for the complete operator test sequence.
 
 Every path that carries the cup is the shared planner's `HOLD_LEVEL` path (its tilt held all the way) round the arm's
 base the short way, and we check it again for the cup's tilt and its shape against the table and the user before it
@@ -56,7 +65,7 @@ launch/  tests/
 ## Build and test
 Tests run on an arm64 Docker host (a Jetson), not on a laptop:
 ```bash
-docker build --build-arg FEEDING_IMAGE=debajyotidasgupta/rammp-feeding:0.7.1 -t rammp_drinking:dev .
+docker build --build-arg FEEDING_IMAGE=debajyotidasgupta/rammp-feeding:0.7.2 -t rammp_drinking:dev .
 docker run --rm -v "$PWD:/work" -w /work rammp_drinking:dev bash tests/offline.sh   # unit tests + the whole drink (fake robot)
 ROBOT=<rammp-deployments config/robots/<robot>> tests/test_e2e.sh                   # the node's actions through the real 2.0
                                                                                      # driver, description and planner (a CUDA

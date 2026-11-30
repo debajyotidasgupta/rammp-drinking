@@ -5,6 +5,7 @@ orchestrator, it runs an action only when the orchestrator starts one -- nothing
                   at drink_hold
   give_sip        the cup to the user's mouth (an open mouth, delivery.stop_m short of it), held there sip_s, and back
   put_down_drink  the cup set back where it was picked up, the gripper lets go, and the arm goes home
+  drink           full drink cycle in one action: pick_up_drink -> give_sip -> put_down_drink (always puts cup down)
 
 The gripper is commanded here (open holds the handle from inside, closed lets go: the old system's grasp), through the
 engine library's self.arm. Each action builds its own ros.Robot on this node (rammp_feeding's): its subscriptions,
@@ -29,6 +30,7 @@ from rammp_orchestrator_interfaces.msg import ActionAvailability
 log = logging.getLogger("rammp")
 CODES = {"gaze": ("pickup_failed", False), "find": ("cup_not_found", True), "grasp": ("pickup_failed", False),
          "hold": ("pickup_failed", False), "swing": ("delivery_failed", False), "present": ("delivery_failed", False),
+         "look": ("delivery_failed", False), "wait": ("delivery_failed", False), "approach": ("delivery_failed", False),
          "sip": ("delivery_failed", False), "back": ("delivery_failed", False), "place": ("putdown_failed", False),
          "home": ("move_failed", False)}
 
@@ -41,6 +43,7 @@ class Drinking(CapabilityEngine):
         Action("pick_up_drink", "Pick up the drink", sticky_followup=True),
         Action("give_sip", "Take a sip", sticky_followup=True),
         Action("put_down_drink", "Put the drink down"),
+        Action("drink", "Give a drink (full cycle)"),
     ]
 
     def __init__(self, engine_id: str = "drinking"):
@@ -72,7 +75,9 @@ class Drinking(CapabilityEngine):
                 ActionAvailability(action_id="give_sip", available=holding,
                                    reason="" if holding else "pick up the drink first"),
                 ActionAvailability(action_id="put_down_drink", available=holding,
-                                   reason="" if holding else "the gripper holds no cup")]
+                                   reason="" if holding else "the gripper holds no cup"),
+                ActionAvailability(action_id="drink", available=not holding,
+                                   reason="the gripper already holds the cup" if holding else "")]
 
     def _on_acquire_control(self, request, response):
         """The orchestrator hands the execution token over before it starts an action: it goes on every arm goal and
@@ -102,7 +107,10 @@ class Drinking(CapabilityEngine):
                                                         ["not measured: " + ", ".join(config.unmeasured())]),
                               recoverable=False)
         holding = self._holding()
-        if action_id == "pick_up_drink" and holding or action_id != "pick_up_drink" and not holding:
+        if action_id not in ("pick_up_drink", "give_sip", "put_down_drink", "drink"):
+            raise EngineError("unknown_action", "unknown action: %s" % action_id, recoverable=False)
+        needs_empty = action_id in ("pick_up_drink", "drink")
+        if needs_empty and holding or not needs_empty and not holding:
             raise EngineError("already_holding" if holding else "not_holding",
                               "the gripper already holds the cup" if holding else "the gripper holds no cup",
                               recoverable=False)
@@ -136,6 +144,19 @@ class Drinking(CapabilityEngine):
                 rc = actions.give_sip(robot, arm, self._face, step,
                                       open_timeout_s=float(config.cfg.node.open_mouth_timeout_s))
                 return {"sip_given": True} if rc == 0 else {"sip_given": False, "declined": True}
+            if action_id == "drink":
+                picked = actions.pick_up(robot, arm, grip, step)
+                if self._face is None:
+                    from rammp_feeding.face import Face
+                    self._face = Face()
+                rc = actions.give_sip(robot, arm, self._face, step,
+                                      open_timeout_s=float(config.cfg.node.open_mouth_timeout_s))
+                put = actions.put_down(robot, arm, grip, step)
+                out = {"sip_given": rc == 0, "put_down": bool(put.get("put_down")),
+                       "cup_xyz_m": picked.get("cup_xyz_m")}
+                if rc != 0:
+                    out["declined"] = True
+                return out
             out = actions.put_down(robot, arm, grip, step)
             return out
         except Cancelled:
@@ -146,7 +167,7 @@ class Drinking(CapabilityEngine):
                 code, recoverable = "not_set_up", False
             elif isinstance(e, RobotError):
                 code, recoverable = "robot_unavailable", True
-            elif stage[0] == "present" and "mouth" in str(e):
+            elif stage[0] in ("present", "look", "approach") and "mouth" in str(e):
                 code, recoverable = "presentation_refused", True
             raise EngineError(code, str(e), recoverable=recoverable)
         finally:
@@ -163,7 +184,8 @@ class Drinking(CapabilityEngine):
         ctx.progress(action_id, 1.0, "Done (mock)", pausable=False)
         self._mock_holding = action_id == "pick_up_drink" or (action_id == "give_sip" and self._mock_holding)
         return {"pick_up_drink": {"holding": True}, "give_sip": {"sip_given": True},
-                "put_down_drink": {"put_down": True}}[action_id]
+                "put_down_drink": {"put_down": True},
+                "drink": {"sip_given": True, "put_down": True}}[action_id]
 
     # ------------------------------------------------------------------ the robot, per action
     def _grip(self, position: float, speed: float | None = None, force: float | None = None) -> float | None:
