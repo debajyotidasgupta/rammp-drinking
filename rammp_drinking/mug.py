@@ -45,11 +45,13 @@ def tables(top: float | None) -> list[tuple[float, dict]]:
     return out
 
 
-def _table_boxes(top: float | None, raise_m: float, every: bool = True) -> list[dict]:
+def _table_boxes(top: float | None, raise_m: float, every: bool = True, clear_base: bool = False) -> list[dict]:
     """The tables (tables(top); every=False: the cup's only) as boxes, their tops raised by raise_m."""
+    min_x = float(cfg.motion.free_space.table_clear_of_base_m) if clear_base else -math.inf
     out = []
     for i, (z, ext) in enumerate(tables(top)[:None if every else 1]):
-        tx, ty = [float(v) for v in ext.x], [float(v) for v in ext.y]
+        tx = [max(float(ext.x[0]), min_x), float(ext.x[1])]
+        ty = [float(v) for v in ext.y]
         out.append(dict(name="table" if i == 0 else "table_%d" % (i + 1), position=[sum(tx) / 2, sum(ty) / 2,
                         z + raise_m - 0.025], dims=[tx[1] - tx[0], ty[1] - ty[0], 0.05]))
     return out
@@ -82,7 +84,7 @@ def world(table: float | None, cup: Handle | None, raise_m: float) -> dict:
     standing at its handle `cup` (None: held, or not seen); the user once their mouth is measured."""
     from rammp_feeding.scene import user_mouth, user_obstacles
     obs = [dict(name="pedestal", position=[0.0, 0.0, -0.05], dims=[0.14, 0.14, 0.04])]   # (the planner's own: unpadded)
-    obs += _table_boxes(table, raise_m, every=False)
+    obs += _table_boxes(table, raise_m, every=False, clear_base=True)
     if cup is not None:
         M = D().mug
         b, up = cup_axis(cup)
@@ -127,6 +129,18 @@ class Gripper(Held):
     def push_world(self, robot) -> None:
         push(robot, world(self.table, self.cup, float(D().min_tcp_above_table_m)))
 
+    def exempt(self, inside) -> tuple[list[tuple[float, float, float]], tuple[str, ...]]:
+        """Contact-zone exemptions for Arm.check_world: 'cup' around the handle/cup, 'user' around the mouth."""
+        cols = []
+        if "cup" in inside and self.cup is not None:
+            M = D().mug
+            b, _ = cup_axis(self.cup)
+            pre = float(np.linalg.norm(D().grasp.pre_m))
+            cols.append((float(b[0]), float(b[1]), float(M.radius_m) + pre + 0.05))
+            cols.append((float(self.cup.p[0]), float(self.cup.p[1]), pre + 0.05))
+        skip = tuple({"cup": "cup", "user": "user_"}[k] for k in inside if k in ("cup", "user"))
+        return cols, skip
+
 
 class Mug(Held):
     """The cup in the gripper, picked up by its handle h (None: as the grasp holds an upright cup)."""
@@ -157,6 +171,11 @@ class Mug(Held):
 
     def push_world(self, robot) -> None:
         push(robot, world(self.table, None, self.hang_m()))
+
+    def exempt(self, inside) -> tuple[list[tuple[float, float, float]], tuple[str, ...]]:
+        """Contact-zone exemptions for Arm.check_world: 'table' during lift/set-down, 'user' during presentation."""
+        skip = tuple({"table": "table", "user": "user_"}[k] for k in inside if k in ("table", "user"))
+        return [], skip
 
     def hang_m(self) -> float:
         """How far the cup (padded) hangs below the tool frame's origin, upright: the planner's table rises by this."""

@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FEEDING = Path(os.environ.get("FEEDING_SRC", "/module_ws/src/rammp_feeding"))
-sys.path[:0] = [str(ROOT), str(ROOT / "tests"), str(FEEDING / "tests")]
+sys.path[:0] = [str(ROOT), str(ROOT / "tests"), str(FEEDING), str(FEEDING / "tests")]
 WORK = Path(tempfile.mkdtemp(prefix="rammp_drink_test_"))
 STATE = WORK / "state"
 STATE.mkdir(parents=True)

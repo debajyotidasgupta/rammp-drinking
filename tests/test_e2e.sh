@@ -10,8 +10,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 IMG=${IMG:-rammp_drinking:dev}
-ARM=ghcr.io/rammp-org/kinova-gen3-ros2:2.0.0
-PLANNER=ghcr.io/rammp-org/rammp-curobo:2.0.1
+ARM=${ARM:-ghcr.io/rammp-org/kinova-gen3-ros2:2.0.0}
+PLANNER=${PLANNER:-ghcr.io/rammp-org/rammp-curobo:2.0.1}
 ROBOT=${ROBOT:?a robot config folder: mount.yaml and curobo/}
 D="-e ROS_DOMAIN_ID=${E2E_DOMAIN:-76}"
 names="rammp-drink-e2e-arm rammp-drink-e2e-model rammp-drink-e2e-planner rammp-drink-e2e-node"

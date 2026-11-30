@@ -107,6 +107,10 @@ def check(robot, arm) -> int:
 
 
 def main(argv=None) -> int:
+    raw_args = sys.argv[1:] if argv is None else list(argv)
+    if raw_args and raw_args[0] == "certify":
+        from rammp_drinking.certify import main as certify_main
+        return certify_main(raw_args[1:])
     ap = argparse.ArgumentParser(prog="rammp-drink", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=COMMANDS)

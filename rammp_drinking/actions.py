@@ -62,9 +62,10 @@ def out_of_handle(arm: Arm, h: Handle, down: bool = True) -> None:
     grasp.rise_m (clear of the planner's margin round the table)."""
     G, P = D().grasp, grasp_poses(h)
     if down:
-        arm.straight(*P["inside_bottom"], float(G.approach_mps), "down in the handle", torque_stop=False)
-    arm.straight(*P["pre"], float(G.approach_mps), "back out of the handle", torque_stop=False)
-    arm.straight(P["pre"][0] + np.array([0.0, 0.0, float(G.rise_m)]), P["pre"][1], float(G.lift_mps), "up from the cup")
+        arm.straight(*P["inside_bottom"], float(G.approach_mps), "down in the handle", inside=("cup",), torque_stop=False)
+    arm.straight(*P["pre"], float(G.approach_mps), "back out of the handle", inside=("cup",), torque_stop=False)
+    arm.straight(P["pre"][0] + np.array([0.0, 0.0, float(G.rise_m)]), P["pre"][1], float(G.lift_mps), "up from the cup",
+                 inside=("cup",))
 
 
 def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_step, out: Path | None = None) -> dict:
@@ -93,9 +94,9 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
                            % (arm.margin(q_pre), float(G.min_limit_margin_deg))))
     arm.travel(q_pre, "above in front of the handle")
     to_pre = arm.last_run
-    arm.straight(*P["pre"], float(G.lift_mps), "down in front of the handle")
-    arm.straight(*P["inside_bottom"], float(G.approach_mps), "into the handle", torque_stop=False)
-    arm.straight(*P["inside_top"], float(G.approach_mps), "up against the handle", torque_stop=False)
+    arm.straight(*P["pre"], float(G.lift_mps), "down in front of the handle", inside=("cup",))
+    arm.straight(*P["inside_bottom"], float(G.approach_mps), "into the handle", inside=("cup",), torque_stop=False)
+    arm.straight(*P["inside_top"], float(G.approach_mps), "up against the handle", inside=("cup",), torque_stop=False)
     at = grip(float(G.gripper_open), float(G.open_speed), float(G.open_force))   # open inside the handle: the hold
     if at is None:
         log.info("    the arm node serves no gripper position: the hold is not checked")
@@ -108,7 +109,7 @@ def pick_up(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_ste
     s = dict(holding=True, handle=h.to_json(), table_z=tz, t=time.time(), to_gaze=to_gaze, to_pre=to_pre)
     save_session(s)                                      # (held from here: a later stop puts it down from here on)
     arm.hold(Mug(h, tz))
-    arm.straight(*P["lifted"], float(G.lift_mps), "lift the cup", torque_stop=False)
+    arm.straight(*P["lifted"], float(G.lift_mps), "lift the cup", inside=("table",), carrying=True, torque_stop=False)
     s["lifted_joints"] = [float(v) for v in arm.q()]
     save_session(s)
     step("hold", 0.8, "Holding the cup")
@@ -125,7 +126,8 @@ def back(robot, arm: Arm, way=None) -> None:
     T0, _ = arm.tool()
     Te, Re = arm.tool(captured("drink_deliver"))
     if float((T0 - Te) @ axis(Re)) > float(cfg.motion.arrived_m):
-        arm.straight(Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver", torque_stop=False)
+        arm.straight(Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver",
+                     inside=("user",), carrying=True, torque_stop=False)
     if not arm.retrace(way, "back to drink_hold"):
         arm.travel(captured("drink_hold"), "to drink_hold", carrying=True, level=True, short_way=True)
 
@@ -183,7 +185,8 @@ def put_down(robot, arm: Arm, grip: Callable[[float], None], step: Step = _no_st
         raise MoveError("over where the cup stood is out of the arm's reach")
     if not arm.retrace(s.get("to_hold"), "over where the cup stood"):
         arm.travel(q_lift, "over where the cup stood", carrying=True, level=True)
-    arm.straight(*P["inside_top"], float(G.lift_mps), "set the cup down", torque_stop=False)
+    arm.straight(*P["inside_top"], float(G.lift_mps), "set the cup down", inside=("table",), carrying=True,
+                 torque_stop=False)
     grip(float(G.gripper_closed))                        # the fingers close: it lets go
     save_session(dict(holding=False, handle=h.to_json(), table_z=tz))
     arm.hold(Gripper(tz, h))
@@ -213,7 +216,8 @@ def recover(robot, arm: Arm) -> None:
         except FileNotFoundError:
             return
         if float((T0 - Te) @ axis(Re)) > float(cfg.motion.arrived_m) and np.linalg.norm(T0 - Te) < 0.5:
-            arm.straight(Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver", torque_stop=False)
+            arm.straight(Te, Re, float(cfg.delivery.retract.back_off_mps), "back to drink_deliver",
+                         inside=("user",), carrying=True, torque_stop=False)
         return
     last, _ = _held(s)
     if last is not None:
